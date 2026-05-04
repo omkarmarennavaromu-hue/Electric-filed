@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Electric Field & Force Visualizer</title>
+<style>
+  :root{
+    --bg:#ffffff;
+    --light-gray:#e6e9ee;
+    --mid-gray:#bfc6cf;
+    --text:#444444;
+    --pos:#ff7a7a;     /* soft red */
+    --neg:#6fa8ff;     /* soft blue */
+    --test:#4caf50;    /* green */
+  }
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu}
+  body{margin:0;background:var(--bg);color:var(--text)}
+  header{padding:12px 14px;border-bottom:1px solid var(--light-gray)}
+  h1{margin:0;font-size:18px;font-weight:600}
+  .wrap{display:flex;flex-direction:column;gap:10px;padding:10px}
+  canvas{
+    width:100%;
+    height:56vh;
+    background:#ffffff;
+    border:1px solid var(--light-gray);
+    border-radius:12px;
+    touch-action:none;
+  }
+  .panel{
+    display:flex;flex-direction:column;gap:8px;
+    background:#ffffff;border:1px solid var(--light-gray);
+    border-radius:12px;padding:10px;
+  }
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  button{
+    flex:1;
+    padding:12px 10px;
+    border-radius:10px;
+    border:1px solid var(--light-gray);
+    background:#ffffff;
+    color:var(--text);
+    font-size:14px;
+  }
+  button:active{transform:translateY(1px)}
+  .btn-pos{border-color:var(--pos);color:var(--pos)}
+  .btn-neg{border-color:var(--neg);color:var(--neg)}
+  .btn-test{border-color:var(--test);color:var(--test)}
+  label{font-size:13px}
+  input[type="range"]{width:100%}
+  .stats{
+    display:grid;grid-template-columns:1fr 1fr;gap:6px;
+    font-size:13px
+  }
+  .stats div{
+    padding:6px 8px;border:1px solid var(--light-gray);
+    border-radius:8px;background:#ffffff
+  }
+  .predict{
+    border:1px dashed var(--mid-gray);
+    border-radius:10px;padding:8px;font-size:13px
+  }
+  .choices{display:flex;gap:6px;margin-top:6px}
+  .choices button{flex:1}
+  @media (min-width:720px){
+    canvas{height:62vh}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Electric Field & Force Visualizer</h1>
+</header>
+
+<div class="wrap">
+  <canvas id="c"></canvas>
+
+  <div class="panel">
+    <div class="row">
+      <button class="btn-pos" id="addPos">Add + Charge</button>
+      <button class="btn-neg" id="addNeg">Add − Charge</button>
+      <button class="btn-test" id="addTest">Add Test Charge</button>
+    </div>
+
+    <label>Selected Charge Magnitude</label>
+    <input type="range" id="magSlider" min="1" max="10" value="5"/>
+
+    <div class="row">
+      <button id="toggleField">Toggle Field Lines</button>
+      <button id="toggleForce">Toggle Force Vector</button>
+      <button id="reset">Reset</button>
+    </div>
+
+    <div class="stats">
+      <div>r: <span id="rVal">-</span></div>
+      <div>F: <span id="fVal">-</span></div>
+      <div>E: <span id="eVal">-</span></div>
+      <div>Selected: <span id="selVal">None</span></div>
+    </div>
+
+    <div class="predict">
+      <div><strong>Predict Mode:</strong> Which direction will the test charge move?</div>
+      <div class="choices">
+        <button data-dir="left">Left</button>
+        <button data-dir="right">Right</button>
+        <button data-dir="up">Up</button>
+        <button data-dir="down">Down</button>
+      </div>
+      <div id="predictResult" style="margin-top:6px;"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+function resize(){
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+const k = 9000; // scaled Coulomb constant for visuals
+
+let charges = [];
+let testCharge = null;
+let selected = null;
+
+let showField = true;
+let showForce = true;
+
+const rVal = document.getElementById('rVal');
+const fVal = document.getElementById('fVal');
+const eVal = document.getElementById('eVal');
+const selVal = document.getElementById('selVal');
+const slider = document.getElementById('magSlider');
+const predictResult = document.getElementById('predictResult');
+
+function addCharge(type){
+  if(charges.length>=3) return;
+  charges.push({
+    x:canvas.width/2 + Math.random()*60-30,
+    y:canvas.height/2 + Math.random()*60-30,
+    q: type==='pos'?5:-5,
+    type
+  });
+}
+
+function addTest(){
+  testCharge = {
+    x:canvas.width*0.3,
+    y:canvas.height*0.5,
+    q:1
+  };
+}
+
+document.getElementById('addPos').onclick=()=>addCharge('pos');
+document.getElementById('addNeg').onclick=()=>addCharge('neg');
+document.getElementById('addTest').onclick=addTest;
+
+document.getElementById('toggleField').onclick=()=>showField=!showField;
+document.getElementById('toggleForce').onclick=()=>showForce=!showForce;
+document.getElementById('reset').onclick=()=>{
+  charges=[];testCharge=null;selected=null;
+  predictResult.textContent='';
+};
+
+slider.oninput=()=>{
+  if(selected){
+    selected.q = selected.q>0?slider.value:-slider.value;
+  }
+};
+
+function fieldAt(x,y){
+  let Ex=0,Ey=0;
+  for(let c of charges){
+    const dx=x-c.x, dy=y-c.y;
+    const r2=dx*dx+dy*dy;
+    const r=Math.sqrt(r2)+0.1;
+    const E = k*c.q/r2;
+    Ex += E*dx/r;
+    Ey += E*dy/r;
+  }
+  return {Ex,Ey};
+}
+
+function drawField(){
+  const step=32;
+  ctx.strokeStyle="#e6e9ee";
+  for(let x=0;x<canvas.width;x+=step){
+    for(let y=0;y<canvas.height;y+=step){
+      const {Ex,Ey}=fieldAt(x,y);
+      const mag=Math.sqrt(Ex*Ex+Ey*Ey);
+      if(mag>0){
+        const nx=Ex/mag, ny=Ey/mag;
+        ctx.beginPath();
+        ctx.moveTo(x,y);
+        ctx.lineTo(x+nx*10,y+ny*10);
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+function drawCharge(c){
+  ctx.beginPath();
+  ctx.arc(c.x,c.y,12,0,Math.PI*2);
+  ctx.fillStyle = c.type==='pos'?'#ff7a7a':'#6fa8ff';
+  ctx.fill();
+}
+
+function drawTest(){
+  if(!testCharge) return;
+  ctx.beginPath();
+  ctx.arc(testCharge.x,testCharge.y,10,0,Math.PI*2);
+  ctx.fillStyle='#4caf50';
+  ctx.fill();
+
+  const {Ex,Ey}=fieldAt(testCharge.x,testCharge.y);
+  const Fx = Ex*testCharge.q;
+  const Fy = Ey*testCharge.q;
+
+  const mag = Math.sqrt(Fx*Fx+Fy*Fy);
+  if(showForce && mag>0){
+    const nx=Fx/mag, ny=Fy/mag;
+    ctx.strokeStyle='#444444';
+    ctx.beginPath();
+    ctx.moveTo(testCharge.x,testCharge.y);
+    ctx.lineTo(testCharge.x+nx*40,testCharge.y+ny*40);
+    ctx.stroke();
+
+    const nearest = charges[0];
+    if(nearest){
+      const dx=testCharge.x-nearest.x;
+      const dy=testCharge.y-nearest.y;
+      const r=Math.sqrt(dx*dx+dy*dy);
+      rVal.textContent=r.toFixed(1);
+      const F = k*Math.abs(nearest.q*testCharge.q)/(r*r);
+      const E = k*Math.abs(nearest.q)/(r*r);
+      fVal.textContent=F.toFixed(1);
+      eVal.textContent=E.toFixed(1);
+    }
+
+    lastForceDir = {x:nx,y:ny};
+  }
+}
+
+let lastForceDir=null;
+
+function loop(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(showField) drawField();
+  for(let c of charges) drawCharge(c);
+  drawTest();
+  requestAnimationFrame(loop);
+}
+loop();
+
+/* Dragging */
+let dragging=null;
+
+function getPos(e){
+  const rect=canvas.getBoundingClientRect();
+  const t=e.touches?e.touches[0]:e;
+  return {x:t.clientX-rect.left,y:t.clientY-rect.top};
+}
+
+function down(e){
+  const p=getPos(e);
+  for(let c of charges){
+    if(Math.hypot(p.x-c.x,p.y-c.y)<14){
+      dragging=c;selected=c;selVal.textContent=c.type+' charge';
+      slider.value=Math.abs(c.q);
+      return;
+    }
+  }
+  if(testCharge && Math.hypot(p.x-testCharge.x,p.y-testCharge.y)<12){
+    dragging=testCharge;selected=testCharge;selVal.textContent='test charge';
+  }
+}
+function move(e){
+  if(!dragging) return;
+  const p=getPos(e);
+  dragging.x=p.x;dragging.y=p.y;
+}
+function up(){dragging=null}
+
+canvas.addEventListener('mousedown',down);
+canvas.addEventListener('mousemove',move);
+window.addEventListener('mouseup',up);
+canvas.addEventListener('touchstart',down,{passive:true});
+canvas.addEventListener('touchmove',move,{passive:true});
+canvas.addEventListener('touchend',up);
+
+/* Predict mode */
+document.querySelectorAll('.choices button').forEach(b=>{
+  b.onclick=()=>{
+    if(!lastForceDir) return;
+    const dir=b.dataset.dir;
+    let actual='right';
+    if(Math.abs(lastForceDir.x)>Math.abs(lastForceDir.y)){
+      actual = lastForceDir.x>0?'right':'left';
+    }else{
+      actual = lastForceDir.y>0?'down':'up';
+    }
+    predictResult.textContent = (dir===actual)
+      ? 'Correct!'
+      : 'Incorrect. Actual: '+actual;
+  };
+});
+</script>
+</body>
+</html>
